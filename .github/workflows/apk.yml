@@ -1,0 +1,41 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      REDIS_URL_SECRET: ${{ secrets.UPSTASH_REDIS_REST_URL }}
+      REDIS_TOKEN_SECRET: ${{ secrets.UPSTASH_REDIS_REST_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Ekstrak ZIP
+        run: unzip -o WorldBuilderStudio.zip -d hasil
+      - name: Deploy server MCP
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        working-directory: hasil/server
+        run: |
+          set -o pipefail
+          npx -y wrangler@4 deploy | tee deploy.log
+          printf '%s' "$REDIS_URL_SECRET" | npx -y wrangler@4 secret put UPSTASH_REDIS_REST_URL
+          printf '%s' "$REDIS_TOKEN_SECRET" | npx -y wrangler@4 secret put UPSTASH_REDIS_REST_TOKEN
+          URL=$(grep -o 'https://[^ ]*\.workers\.dev' deploy.log | head -n 1)
+          echo "SERVER_URL=$URL" >> "$GITHUB_ENV"
+      - name: Build APK
+        working-directory: hasil
+        run: |
+          npm install
+          python3 scripts/build_www.py
+          npx cap add android
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WorldBuilderStudio-APK
+          path: hasil/android/app/build/outputs/apk/debug/app-debug.apk
